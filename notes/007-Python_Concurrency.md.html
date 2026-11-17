@@ -1,0 +1,703 @@
+<meta charset="utf-8">
+**22GIAR - 007 - Concurrencia en Python**
+    <small>©2025 VIU - 22GIAR Programación Concurrente, Distribuida y Paralela - Iván Fuertes</small>
+
+# Introducción
+
+Python es un lenguaje de programación interpretado, esto quiere decir que hay un interprete (que no deja de ser un programa convencional) que está leyendo, traduciendo y ejecutando las instrucciones de un programa en tiempo real. A efectos prácticos no hay mucha diferencia de un lenguaje convencional compilado, hay instrucciones de código que se van ejecutando de manera secuencial. Pero esto tiene ciertas consecuencias en cuanto a rendimiento de los programas y sobre todo cuando se intenta profundizar en sistemas más complejos o de bajo nivel. Python no es un lenguaje que tenga la virtud de ser de alto rendimiento, más bien al contrario, se centra en la sencillez, productividad y legibilidad del código. Por ello, muchas veces se aleja de ámbitos donde el rendimiento sea un requerimiento estricto. Como ya se ha visto anteriormente, la concurrencia es una herramienta poderosa cuando se intenta mejorar el rendimiento de una aplicación paralelizando de alguna manera la ejecución, el otro apartado en el cual se considera ventajosa la concurrencia es en la separación de intereses. Pero centrándose en el rendimiento, es aquí donde Python se encuentra el primer obstáculo, ya es un lenguaje donde esto no es una prioridad y hace que la concurrencia no esté bien integrada en el lenguaje como sí sucede en otros lenguajes, ya sea porque están diseñados para soportarla de manera nativa o la han adoptado más tarde a través de librerías standard,...
+
+Pese a que Python se usa en sistemas de desarrollo donde se hace uso de una gran capacidad de computación, muchas veces esa capacidad no viene del propio lenguaje, sino del uso de librerías de terceros que están desarrolladas en otros lenguajes y por tanto, usan capacidades propias de esos lenguajes. Por ejemplo, Python se usa de manera extensiva en el ámbito de la Ciencia de Datos e Inteligencia Artificial, donde el entrenamiento de modelos matemáticos complejos con conjuntos de datos masivos es habitual. En ese contexto, el rendimiento tanto a nivel de memoria como de tiempo de ejecución son críticos. Uno de los motivos por los cuales Python brilla en este tipo de trabajo es gracias a librerías como *NumPy* o *TensorFlow* entre otras. Estas librerías tienen sus núcleos de desarrollo escritos en lenguajes de alto rendimiento como C++ o C. Y son esos núcleos los que hacen el *heavy lifting*, es decir, el trabajo duro. Y por un lado se aprovechan de algoritmos muy eficientes y pulidos, y por otro de las capacidades de bajo nivel de estos lenguajes. Como el acceso a concurrencia real, y a instrucciones de vectorización de operaciones o paralelismo con GPUs. Dejando a Python el rol de director de orquesta, decidiendo como deben operar estas librerías, y permitiendo a los desarrolladores centrarse en problemas de más alto nivel, donde pueden ser más productivos sin preocuparse de detalles de rendimiento.
+
+Pese a ello, existen métodos para escribir código concurrente en Python, pero vienen limitados por una decisión de diseño central a Python. El uso del *GIL*, o *Global Interpreter Lock*.
+
+# Global Interpreter Lock
+
+El *Global Interpreter Lock* (*GIL*) de Python es un *mutex*, un tipo de bloqueo, que permite que solo un hilo *thread* tenga el control del intérprete de Python en un momento dado. En otras palabras, aunque un programa use varios hilos, solo uno puede ejecutar código Python a la vez. El impacto de este *GIL* no afecta a los programas de un solo hilo, pero puede ser un cuello de botella importante en cuanto rendimiento en programas multi hilo que hacen muchos cálculos intensivos en la CPU. Puesto que el *GIL* solo permite que se ejecute un solo hilo a la vez incluso en una arquitectura multi hilo, se ha ganado a pulso una mala reputación dentro de la comunidad Python.
+
+## Qué problema resuelve *GIL*
+
+Python utiliza conteo de referencias para la gestión de memoria. Esto significa que los objetos creados en Python tienen una variable de conteo de referencias que lleva el registro del número de referencias que apuntan al objeto. Cuando este contador llega a cero, la memoria ocupada por el objeto se libera.
+
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~ Python linenumbers
+import sys
+
+a = []
+b = a
+print(sys.getrefcount(a))
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+[Listing [ref_count]: Obtener número de referencias de un objeto en Python]
+
+El contador de referencias para el objeto lista vacía `[]` es `3`. El objeto lista estaba referenciado por `a`, `b` y el argumento pasado a `sys.getrefcount()`.
+
+El problema es que esta variable de conteo de referencias necesita protección frente a condiciones de carrera, donde dos hilos incrementan o decrementan su valor simultáneamente. Si esto ocurre, puede provocar memoria fugada (*leaked*) que nunca se libera o, peor aún, liberar incorrectamente la memoria mientras todavía existe una referencia a ese objeto. Esto puede causar cuelgues o errores extraños en los programas en Python.
+
+Esta variable de conteo de referencias puede mantenerse segura añadiendo bloqueos (*locks*) a todas las estructuras de datos que se comparten entre hilos, de modo que no se modifiquen de forma inconsistente.
+
+Pero añadir un bloqueo a cada objeto o grupo de objetos implica que existirán múltiples bloqueos, lo que puede causar otro problema conocido, interbloqueos (*deadlocks*), que solo pueden ocurrir cuando hay más de un bloqueo. Otro efecto secundario sería la disminución del rendimiento causada por la adquisición y liberación repetida de bloqueos.
+
+El *GIL* es un único bloqueo sobre el propio intérprete que introduce la regla de que la ejecución de cualquier *bytecode* de Python requiere adquirir el bloqueo del intérprete. Esto evita los *deadlocks* (ya que solo hay un bloqueo) y no introduce una gran sobrecarga de rendimiento. Sin embargo, en la práctica convierte cualquier programa de Python limitado por CPU en mono hilo.
+
+El *GIL*, aunque es utilizado por intérpretes de otros lenguajes como *Ruby*, no es la única solución a este problema. Algunos lenguajes evitan la necesidad de un *GIL* para una gestión de memoria segura en entornos multi hilo utilizando enfoques distintos al conteo de referencias, como la recolección de basura (*garbage collection*).
+
+Por otro lado, esto significa que esos lenguajes a menudo deben compensar la pérdida de las ventajas de rendimiento en ejecución mono hilo que ofrece un *GIL* incorporando otras características de mejora de rendimiento, como compiladores *JIT*.
+
+Entonces, ¿por qué se utilizó en Python un enfoque que aparentemente resulta tan limitante? ¿Fue una mala decisión por parte de los desarrolladores de Python? Bien, la decisión de diseño del GIL es una de las razones por las que Python llegó a ser tan popular como lo es hoy. Python existe desde la época en que los sistemas operativos no tenían el concepto de hilos. Fue diseñado para ser fácil de usar, con el objetivo de acelerar el desarrollo, y cada vez más programadores comenzaron a adoptarlo.
+
+Se estaban escribiendo muchas extensiones para las bibliotecas existentes en C cuyas funcionalidades eran necesarias en Python. Para evitar modificaciones inconsistentes, estas extensiones en C requerían una gestión de memoria segura para entornos multi hilo, algo que el *GIL* proporcionaba.
+
+El *GIL* es sencillo de implementar y se incorporó fácilmente a Python. Proporciona una mejora de rendimiento en programas mono hilo, ya que solo se necesita gestionar un único bloqueo.
+
+Las bibliotecas en C que no eran seguras para entornos multi hilo se volvieron más fáciles de integrar. Y estas extensiones en C se convirtieron en una de las razones por las que Python fue adoptado rápidamente por distintas comunidades.
+
+Como puede verse, el *GIL* fue una solución pragmática a un problema complejo al que se enfrentaron los desarrolladores de *CPython* (el interprete por referencia de Python) en los primeros años de vida de Python.
+
+## El impacto en programas multi hilo
+
+Cuando se observa un programa típico en Python, en realidad, cualquier programa, existe una diferencia entre aquellos cuyo rendimiento está limitado por la CPU (*CPU-bound*) y aquellos que están limitados por operaciones de entrada/salida (*I/O-bound*).
+
+Los programas *CPU-bound* son aquellos que llevan al procesador al límite. Esto incluye programas que realizan cálculos matemáticos como multiplicaciones de matrices, búsquedas, procesamiento de imágenes,...
+
+Los programas *I/O-bound* son aquellos que pasan tiempo esperando operaciones de entrada/salida, que pueden provenir de un usuario, un archivo, una base de datos, la red,... En ocasiones, estos programas deben esperar una cantidad significativa de tiempo hasta recibir lo que necesitan de la fuente, ya que dicha fuente puede requerir su propio procesamiento antes de que la entrada/salida esté disponible. Por ejemplo, un usuario pensando qué introducir en un campo de entrada o una consulta a base de datos ejecutándose en su propio proceso.
+
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~ Python linenumbers
+import time
+
+COUNT = 50000000
+
+def countdown(n):
+    while n>0:
+        n -= 1
+
+start = time.time()
+countdown(COUNT)
+end = time.time()
+
+print('Time taken in seconds -', end - start)
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+[Listing [count_down]: Cuenta atrás]
+
+Ejecutar este programa en un i7 con 8 núcleos le costó 1.5 segundos.
+
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~ Python linenumbers
+>> python single_thread.py
+Time taken in seconds - 1.5034456253051758
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+[Listing [count_down_2]: Ejecución]
+
+Modificando un poco el código para usar dos hilos en paralelo.
+
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~ Python linenumbers
+import time
+from threading import Thread
+
+COUNT = 50000000
+
+def countdown(n):
+    while n>0:
+        n -= 1
+
+t1 = Thread(target = countdown, args = (COUNT//2,))
+t2 = Thread(target = countdown, args = (COUNT//2,))
+
+start = time.time()
+
+t1.start()
+t2.start()
+
+t1.join()
+t2.join()
+
+end = time.time()
+
+print('Time taken in seconds -', end - start)
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+[Listing [count_down_multi]: Cuenta atrás en dos hilos]
+
+Ejecutándolo de nuevo, el tiempo es prácticamente el mismo.
+
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~ Python linenumbers
+>> python multi_thread.py
+Time taken in seconds - 1.4880082607269287
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+[Listing [count_down_multi_2]: Ejecución]
+
+Como puede verse, ambas versiones tardan prácticamente el mismo tiempo en finalizar. En la versión multi hilo, el *GIL* impidió que los hilos limitados por CPU se ejecutaran en paralelo.
+
+El *GIL* no tiene un impacto significativo en el rendimiento de programas multi hilo limitados por *I/O*, ya que el bloqueo se comparte entre los hilos mientras estos están esperando operaciones de entrada/salida.
+
+Sin embargo, un programa cuyos hilos estén completamente limitados por CPU, por ejemplo, uno que procese una imagen en partes utilizando hilos, no solo se volverá efectivamente mono hilo debido al bloqueo, sino que además verá incrementado su tiempo de ejecución, en comparación con un escenario en el que hubiese sido escrito completamente como mono hilo. Este aumento se debe a la sobrecarga (*overhead*) asociada a la adquisición y liberación del bloqueo.
+
+
+
+Los desarrolladores de Python reciben muchas quejas al respecto, pero un lenguaje tan popular como Python no puede introducir un cambio tan significativo como la eliminación del *GIL* sin provocar problemas de compatibilidad hacia atrás (*backward incompatibility*).
+
+El *GIL*, evidentemente, puede eliminarse, y de hecho se ha intentado en múltiples ocasiones por parte de desarrolladores e investigadores. Sin embargo, todos esos intentos rompieron las extensiones en C existentes, que dependen en gran medida de la solución que proporciona el *GIL*.
+
+Por supuesto, existen otras soluciones al problema que resuelve el *GIL*, pero algunas reducen el rendimiento de los programas mono hilo y de los programas multi hilo limitados por *I/O*, y otras son simplemente demasiado complejas. Al fin y al cabo, nadie quiere que sus programas actuales en Python funcionen más lento tras la publicación de una nueva versión.
+
+Se dice que el *GIL* se mantendrá mientras el rendimiento de un programa mono hilo (y de un programa multi hilo limitado por *I/O*) no disminuye. Y esta condición no ha sido cumplida por ninguno de los intentos realizados desde entonces.
+
+Python 3 tuvo la oportunidad de introducir muchas características desde cero y, en el proceso, rompió algunas extensiones en C existentes, que luego necesitaron modificaciones para actualizarse y adaptarse a Python 3. Esta fue la razón por la que las primeras versiones de Python 3 tuvieron una adopción más lenta por parte de la comunidad.
+
+Pero ¿por qué no se eliminó el *GIL* al mismo tiempo? Eliminar el *GIL* habría hecho que Python 3 fuese más lento que Python 2 en rendimiento mono hilo, y es fácil imaginar cuáles habrían sido las consecuencias. No se pueden ignorar las ventajas de rendimiento en ejecución mono hilo que aporta el *GIL*. El resultado fue que Python 3 mantuvo el *GIL*.
+
+No obstante, Python 3 sí introdujo una mejora importante en el *GIL* existente. Se ha visto el impacto del *GIL* en programas multi hilo solo *CPU-bound* y solo *I/O-bound*, pero ¿qué ocurre con los programas en los que algunos hilos están limitados por *I/O* y otros por CPU? En este tipo de programas, el *GIL* de Python era conocido por provocar inanición (*starvation*) en los hilos limitados por *I/O*, al no darles la oportunidad de adquirir el *GIL* frente a los hilos limitados por CPU. Esto se debía a un mecanismo interno de Python que obligaba a los hilos a liberar el *GIL* después de un intervalo fijo de uso continuo, sin embargo, si ningún otro hilo lo adquiría en ese momento, el mismo hilo podía seguir utilizándolo.
+
+El problema de este mecanismo era que, la mayoría de las veces, el hilo limitado por CPU volvía a adquirir el *GIL* antes de que otros hilos pudieran obtenerlo. Este problema se solucionó en Python 3.2, donde se implementó un mecanismo que contabiliza el número de solicitudes de adquisición del *GIL* por parte de otros hilos que quedaron pendientes y evita que el hilo actual vuelva a adquirir el *GIL* antes de que otros hilos tengan la oportunidad de ejecutarse.
+
+# Concurrencia en Python
+
+En Python, las cosas que ocurren simultáneamente reciben diferentes nombres, entre ellos,
+
+- Hilo (*Thread*)
+- Tarea (*Task*)
+- Proceso (*Process*)
+
+A alto nivel, todos se refieren a una secuencia de instrucciones que se ejecuta en orden. Cada uno puede detenerse en ciertos puntos, y la CPU o el cerebro que los procesa puede cambiar a otro hilo. El estado de cada hilo se guarda para poder retomarlo exactamente donde fue interrumpido. Pero hay que tener cuidado, puesto que al bajar a los detalles, solo `multiprocessing` realmente ejecuta esas secuencia de código literalmente a la vez. La librería `threading` y `asyncio` trabajaban ambas en un solo procesador y por lo tanto, ejecutan solo una secuencia a la vez. Encuentran maneras inteligentes para ejecutar dicho código en turnos para acelerar el proceso en global, y aunque no se ejecutan de manera simultanea estrictamente hablando, se siguen considerando concurrencia.
+
+La forma en la que los hilos o tareas gestionan los turnos es la gran diferencia entre `threading` y `asyncio`. En `threading`, el sistema operativo sabe acerca de cada hilo y puede interrumpirlo en cualquier momento para ejecutar otro hilo, esto se llama *preemptive multitasking*, puesto que el sistema operativo interrumpe la ejecución del hilo para hacer el cambio.
+
+Este sistema es cómodo puesto que el código en el hilo no necesita hacer nada para el cambio, pero puede complicarse, puesto que el cambio se puede producir en cualquier momento, incluso a mitad de una sentencia en Python, hasta una trivial, como `x = x + 1`, puesto que las instrucciones de Python generalmente se componen de varias instrucciones de *bytecode* de bajo nivel.
+
+`Asyncio`, por otro lado, usa *cooperative multitasking*, en el cual, las tareas deben cooperar entre sí anunciando cuando están listas para ceder el control, sin intervención del sistema operativo, esto significa que el código en estas tareas tiene que cambiar ligeramente para que esto suceda.
+
+El beneficio de hacer este trabajo extra es que siempre se sabe cuando una tarea va a ser interrumpida, lo que facilita razonar sobre el flujo de ejecución. No lo hará a mitad de una sentencia de código, a menos que se marque así. Y esto puede simplificar mucho el diseño.
+
+## Paralalelismo en Python
+
+Estos dos métodos se consideran concurrencia, que suceden en un solo procesador. Pero con `multiprocessing` se puede hacer uso de todos los núcleos del procesador. Con esta librería, Python crea nuevos procesos. Un proceso es casi como un programa completamente diferente, aunque técnicamente se suelen definir como una colección de recursos, como memoria, handlers de ficheros y esas cosas. Una manera de verlo es que cada proceso se ejecuta en su propio intérprete de Python, con su propio contexto.
+
+Puesto que son procesos diferentes, cada una de las secuencias de código en ejecución se puede ejecutar en un núcleo distinto del procesador, y eso significa que se pueden ejecutar efectivamente a la vez. Hay algunas complicaciones que surgen de esto, pero se pueden solventar fácilmente en Python.
+
+Librería | Tipo de concurrencia | Decisión de cambio | Número de procesadores
+---------|----------------------|--------------------|------------------------
+`threading` | Pre-emptive | El sistema operativo decide cuando cambiar de tarea | 1
+`asyncio` | Cooperative | La tarea decide cuando ceder el control | 1
+`multiprocessing` | Pre-emptive | Los procesos se ejecutan a la vez en distintos procesadores | Muchos
+[Table [concurrency_python]: Concurrencia en Python]
+
+# Escenarios
+
+La concurrencia puede ser una gran diferencia para dos tipos de escenarios, los limitados por *I/O*, o los limitados por CPU.
+
+Los escenarios limitados por *I/O* hacen que el programa vaya lento porque frecuentemente tiene que esperar a operaciones de entrada o salida (*Input/Output*) de alguna fuente externa. Suelen surgir cuando el programa trabaja con cosas que son mucho más lentas que la CPU. Frecuentemente esto son conexiones de red, o trabajo con ficheros.
+
+![Figure [res/007_001]: Aplicación limitada por I/O](res/007_001.png)
+
+En Figure [res/007_001] las cajas azules muestran el tiempo que el programa está trabajando, y las cajas rojas, el tiempo que está esperando que se complete una operación de *I/O*. Este diagrama no está a la escala correcta, por ejemplo, para peticiones a través de internet, estas pueden tomar tiempos que sean ordenes de magnitud más lentas que las instrucciones de CPU, así que la mayor parte del tiempo el programa está esperando. Esto es lo que el navegador de internet hace la mayor parte de su tiempo, por ejemplo.
+
+En el otro extremo, hay tipos de programas que hacen una cantidad significativa de operaciones sin relacionarse con la red o acceder a un fichero. Estos son programas limitados por la CPU, puesto que el recurso que limita su velocidad es la CPU, no la red o el sistema de ficheros.
+
+![Figure [res/007_002]: Aplicación limitada por CPU](res/007_002.png)
+
+Algunas formas de concurrencia funcionan mejor o peor con programas limitados por CPU o por *I/O*. Añadir concurrencia al código introduce código extra y complicaciones, siempre hay que decidir si la potencial mejora de velocidad vale la pena el esfuerzo extra.
+
+Proceso limitado por I/O | Proceso limitado por CPU
+-------------------------|--------------------------
+El programa usa la mayor parte de su tiempo hablando con un dispositivo lento (red, disco, impresora...) | El programa usa la mayor parte de su tiempo haciendo operaciones de CPU
+Acelerarlo involucra solapar esos tiempos de espera | Acelerarlo supone encontrar nuevas maneras de hacer más cálculos en el mismo tiempo
+[Table [concurrency_scenes]: Escenarios de concurrencia]
+
+# Programas limitados por I/O
+
+Un problema habitual en este tipo de escenarios limitados por *I/O* es la descarga de contenido desde internet. Para probar el problema y sus soluciones, se descargarán varias páginas web de varios sitios, pero en realidad podría ser cualquier tráfico a través de la red.
+
+## Versión síncrona
+
+Primero se implementa la versión no concurrente de esta tarea. Se necesita la librería `requests` para descargar contenido de internet. Se puede instalar fácilmente a través de `pip` o `pipenv` desde [PyPI](https://pypi.org/project/requests/).
+
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~ Python linenumbers
+import time
+
+import requests
+
+def main():
+    sites = [
+        "https://www.universidadviu.com/es/",
+        "https://www.python.org/",
+    ] * 10
+
+    start_time = time.time()
+    download_all_sites(sites)
+    duration = time.time() - start_time
+    print(f"Downloaded {len(sites)} in {duration} seconds")
+
+def download_site(url, session):
+    with session.get(url) as response:
+        print(f"Read {len(response.content)} from {url}")
+
+def download_all_sites(sites):
+    with requests.Session() as session:
+        for url in sites:
+            download_site(url, session)
+
+if __name__ == "__main__":
+    main()
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+[Listing [iobound_sync]: Descarga de webs de manera síncrona]
+
+Este programa descarga los contenidos de una *URL* e imprime el tamaño. La función `download_all_sites` crea una sesión de la librería `requests` y recorre la lista de sitios, descargando cada uno de ellos uno a uno, llamando a la función `download_site`, que usa el método `get` de la sesión para obtener el contenido e imprimir el tamaño de lo que ha descargado.
+
+Se repite la lista varias veces para forzar al programa a trabajar extra y poder tomar medidas con más volumen, lo cual se hace midiendo el tiempo que ha pasado antes y después de la llamada a `download_all_sites`, usando la librería `time`.
+
+El diagrama de este proceso sería muy parecido a Figure [res/007_001]. El tráfico de red depende de muchos factores que pueden variar de un momento a otro, así que los resultados de esta ejecución serán distintos cada vez.
+
+Lo interesante de esta versión es que es sencilla de implementar y depurar, e incluso es mucho más directa de entender o desarrollar. Solo hay una secuencia de código en ejecución, así que se puede predecir cual será el siguiente paso en esa ejecución y como se comportará.
+
+El problema es que es lenta comparada con otras versiones concurrentes.
+
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~ Bash
+>> python io_sync.py
+Downloaded 20 in 3.8503587245941162 seconds
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+[Listing [io_sync_result]: Ejecución de la versión síncrona]
+
+Estos resultados pueden variar significativamente dependiendo de la velocidad de la conexión a internet, la congestión de la red y otros factores. Para tenerlos en cuenta, habría que repetir cada prueba varias veces y tomar la media de todas ellas.
+
+Ser lento no es siempre un problema, si este programa tarda solo 2 segundos con una versión síncrona y se ejecutara muy esporádicamente, quizás no valdría la pena añadirle las complicaciones de la concurrencia. Pero si se ejecuta frecuentemente, o el tiempo es muy alto, sí se puede considerar.
+
+## Versión multihilo
+
+Escribir un programa con hilos requiere un esfuerzo mayor, aunque en ese sentido Python hace un buen trabajo simplificando las cosas.
+
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~ Python linenumbers
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
+
+import requests
+
+thread_local = threading.local()
+
+def main():
+    sites = [
+        "https://www.universidadviu.com/es/",
+        "https://www.python.org/",
+    ] * 10
+    start_time = time.time()
+    download_all_sites(sites)
+    duration = time.time() - start_time
+    print(f"Downloaded {len(sites)} in {duration} seconds")
+
+def get_session_for_thread():
+    if not hasattr(thread_local, "session"):
+        thread_local.session = requests.Session()
+    return thread_local.session
+
+def download_site(url):
+    session = get_session_for_thread()
+    with session.get(url) as response:
+        print(f"Read {len(response.content)} from {url}")
+
+def download_all_sites(sites):
+    with ThreadPoolExecutor(max_workers = 5) as executor:
+        executor.map(download_site, sites)
+
+if __name__ == "__main__":
+    main()
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+[Listing [iobound_threading]: Descarga de webs con `threading`]
+
+Al añadir la librería `threading` la estructura principal se mantiene igual, solo hay que hacer algunos pequeños cambios a la función `download_all_sites`, que ha pasado de llamar a la función `download_site` para cada web a algo más complejo.
+
+Se crea una instancia de un objeto `ThreadPoolExecutor`, para gestionar los hilos de manera automática, donde se han solicitado de manera explícita 5 hilos o *workers*. Este objeto va a crear un grupo de hilos, cada uno de ellos ejecutándose de manera concurrente, y luego va a controlar como y cuando cada uno de esos hilos se van a ejecutar. En resumen, ejecutará la petición dentro de un grupo de hilos.
+
+Otro problema añadido es elegir bien el número de hilos a crear en el *pool*, no es un valor constante de una tarea a otra. En general, con problemas limitados por *I/O* no se está limitado al número de núcleos de la CPU. De hecho, no es raro crear cientos o miles de hilos siempre y cuando estén esperando a datos en lugar de estar trabajando de verdad. Pero en algún punto intermedio, se empezará a experimentar lo que se llama *diminishing returns*, es decir, cada vez los beneficios empiezan a decrecer por añadir nuevos hilos. Esto es por la sobrecarga de crear hilos y los cambios de contexto.
+
+Crear un objeto `ThreadPoolExecutor` puede parecer algo complejo, pero si se descompone en sus tres partes, *Thread*, *Pool* y *Executor* es más simple. La parte de *Thread* es la de crear un hilo, la parte *Pool* es la que crea un grupo de hilos, cada uno ejecutándose de manera concurrente, y por último la parte *Executor* es la que va a controlar como y cuando cada uno de los hilos en el grupo se va a ejecutar. Cada uno ejecutará su petición dentro del grupo.
+
+Usar un *pool* de hilos puede ser beneficioso cuando se tienen recursos limitados pero aún se quieren manejar muchas tareas. Creando los hilos por adelantado y reusándolos para las tareas siguientes, un *pool* reduce la sobrecarga de crear y destruir objetos de manera repetida.
+
+El objeto `ThreadPoolExecutor` está implementado como un gestor de contexto y con `with` se gestiona automáticamente su destrucción, y por tanto liberando el *pool* de todas las instancias de `threading.Thread`.
+
+En esta versión se delega al *Executor* la llamada a `download_site` en lugar de hacerlo dentro de un bucle manualmente. Se puede usar su método `map`, para ejecutar la función que se le provee como argumento para cada elemento de la lista. La parte buena es que automáticamente los ejecuta de manera concurrente y distribuye la carga de trabajo entre todos los hilos disponibles, usando el grupo de hilos que gestiona.
+
+Este método recibe dos argumentos, una función para ser ejecutada sobre cada elementos de los datos (como una dirección de un sitio web), y una colección de elementos de datos para ser procesados por dicha función.
+
+Puesto que la función que se le ha pasado al método `map()` del ejecutor debe recibir exactamente un solo parámetro, se modifica la función `download_site()` para recibir tan solo la URL, y dejar de lado la sesión.
+
+En este punto, cada hilo necesita crear su propia sesión, el objeto `requests.Session`. Al trabajar con `requests`, cada hilo necesita una `Session` independiente. Esta es una de las partes más difíciles e interesantes de este tipo de problemas. Puesto que el sistema operativo controla cuando una tarea se interrumpe y le da tiempo de ejecución a otra, cualquier dato compartido entre los hilos necesita ser protegido o `thread-safe` para evitar comportamientos inesperados o potenciales corrupciones de los datos, Por desgracia, `requests.Session` no es `thread-safe`, lo que significa que un hilo puede interferir con la sesión mientras otro hilo aún está usándola.
+
+Hay muchas estrategias para hacer que los accesos a los datos sean a prueba de hilos, dependiendo de lo que signifiquen esos datos y como se usan. Uno de ellos es usar estructuras de datos `thread-safe` como `Queue` del módulo `queue`, `multiprocessing` o `asyncio`. Estos objetos usan primitivas de bajo nivel como los `threading.Lock` para asegurar que solo un hilo puede acceder a un bloque de datos o un trozo de memoria a la vez. A través del objeto `ThreadPoolExecutor` se está usando esta estrategia de manera indirecta.
+
+Otra estrategia es usar almacenamiento local al hilo, con `threading.local` se crea un objeto que parece que sea una variable global, pero es específico para cada hilo individual. El objeto en sí mismo se encarga de separar los accesos a sus atributos desde diferentes hilos. El método `local` del módulo `threading` soluciona concretamente este problema.
+
+Cuando se llama a la función `get_session_for_thread`, la `session` que está buscando es especifica para el hilo en particular que se está ejecutando. Así, cada hilo creará una sola sesión para si mismo la primera vez que se llama a `get_session_for_thread`, y después usará esa sesión en cada llamada posterior durante su vida.
+
+Al crear el objeto `ThreadPoolExecutor` se ha hecho pasando un 5 como parámetro a `max_workers`. Eso indica el número de hilos que se van a crear en el grupo de ejecución, es decir, cuantos hilos se van a ejecutar concurrentemente llamando a la función `download_all_sites`.
+
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~ Bash
+>> python io_threading.py
+Downloaded 20 in 2.3672304000010627 seconds
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+[Listing [io_threading_result]: Ejecución de la versión con hilos]
+
+Esta versión en ejecución es más rápida que la anterior.
+
+![Figure [res/007_003]: Diagrama de ejecución de la versión `threading`](res/007_003.png)
+
+Usa varios hilos para tener varias peticiones a la web abiertas a la vez, permitiendo al programa solapar los tiempos de espera y hacer que el tiempo final sea menor.
+
+Pero no todo es perfecto, cuesta más esfuerzo desarrollar esta solución en código, y sobre todo, hay que pensar muy bien como los datos van a ser compartidos entre los hilos. Estos hilos pueden llegar a interactuar entre ellos de maneras imperceptibles y difíciles de detectar. Y estas interacciones pueden causar condiciones de carrera que suelen acabar en bugs aleatorios e intermitentes difíciles de encontrar.
+
+## Versión asíncrona
+
+Ejecutar hilos de manera concurrente permite reducir el tiempo total de ejecución de manera significativa, pero se puede hacer mejor usando la librería *AsyncIO*, que permite operaciones de *I/O* de manera asíncrona.
+
+El procesamiento asíncrono es un modelo de concurrencia que se ajusta a tareas limitadas por operaciones de *I/O*, de ahí su nombre. Evita el sobrecoste del cambio de contexto entre hilos usando un *event loop*, operaciones no bloqueantes y corutinas, entre otras cosas. El código asíncrono solo necesita un hilo de ejecución para ejecutarse concurrentemente.
+
+El concepto general tras esta librería, es que un objeto único de Python, llamado bucle de eventos, controla como y cuando cada tarea asícnrona se ejecuta. Como sugiere su nombre, está continuamente iterando a través de las tareas mientras monitoriza su estado. Tan pronto como la tarea actual empieza a esperar a que acabe una operación de *I/O*, el bucle la suspende e inmediatamente cambia a otra tarea. En cambio, cuando el evento esperado ocurre, el bucle reanudará la tarea suspendida en la siguiente iteración.
+
+Este bucle de eventos conoce cada tarea y sabe en que estado se encuentra. En realidad, hay varios estados en los que una tarea se puede encontrar en un momento determinado, pero por simplificar, se pueden considerar solo dos estados. Un estado listo, indica que una tarea tiene trabajo que hacer y está lista para ejecutarse, y el estado de espera indica que la tarea está esperando a que alguna cosa externa acabe, como una operación de red.
+
+El bucle de eventos (simplificando) mantiene dos listas de tareas, una para cada uno de esos estados. Selecciona una de las tareas que están listas y la pone en ejecución. Está tarea está en pleno control hasta que de manera cooperativa devuelva el control al bucle de eventos.
+
+Cuando la tarea en ejecución devuelve el control al bucle de eventos, este pone a esta tarea en estado listo o de espera, y revisa todas las tareas en la lista de espera, y mira si alguna ha cambiado su estado a listo en respuesta a alguna operación de *I/O* que se haya completado. Y además, sabe que las tareas listas siguen estando listas puesto que sabe que aún no se han ejecutado.
+
+Una vez todas las tareas se han reordenado cada una en su lista correcta, el bucle de evento elige la siguiente tarea a ejecutarse, y el proceso se repite. El bucle de eventos elige la tarea que lleva más tiempo esperando y la lanza. Este proceso se repite hasta que el bucle de eventos finaliza.
+
+Una *corutina* es similar a un hilo pero mucho más ligera y barata de suspender o reanudar. Esto hace posible lanzar muchas más corutinas que hilos sin un sobrecoste significativo de memoria. No se pueden tener llamadas a funciones bloqueantes en las corutinas si se quieren obtener todos los beneficios de la programación asíncrona. Una llamada bloqueante es una llamada síncrona, lo que quiere decir que evita que otro código se pueda ejecutar mientras está esperando a que lleguen datos. En contraste, una llamada no bloqueante puede voluntariamente ceder el control y esperar a ser notificada cuando los datos están listos.
+
+En Python se crea un objeto corutina al llamar a una función asíncrona (*coroutine function*). Estas se definen con la sentencia `async def` en lugar del habitual `def`. Solo dentro del cuerpo de una función asíncrona se puede usar la palabra `await`, que pausa la ejecución de la corutina hasta que la tarea que se espera acabe.
+
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~ Python linenumbers
+import asyncio
+
+async def main():
+    await asyncio.sleep(5)
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+[Listing [await]: Corutina asíncrona]
+
+En este caso, se define `main()` como una función asíncrona que implícitamente devuelve un objeto corutina cuando se le llama. Gracias a la expresión `await`, esta corutina hace una llamada no bloqueante a `asyncio.sleep()`, simulando una pausa de 5 segundos, mientras esta función `main` espera al evento que la despierte, otras tareas podrían ejecutarse concurrentemente. Para poder ejecutar este código habría que envolver la llamada a `main()` con `aysncio.run()`.
+
+
+Un punto importante es que las tareas nunca dejan el control sin hacerlo intencionadamente, nunca son interrumpidas en medio de una operación. Esto permite compartir recursos de manera más simple que con `threading`, no hay que preocuparse de hacer el código a prueba de hilos.
+
+`async` y `await` son dos palabras reservadas de Python, `await` es la que permite a la tarea devolver el control al bucle de eventos. Cuando el código espera a una llamada, es una señal de que la llamada es algo que va a tardar un tiempo y la tarea debería devolver el control.
+
+`async` es como un flag que informa a Python que la función que se va a definir usará `await` en algún momento. Una excepción a esto es el bloque `async with`, que crea un gestor de contexto de un objeto al cual normalmente se esperaría. La semántica es un poco distinta, pero la idea es la misma, marcar el gestor de contexto `with` como algo que puede ser intercambiado.
+
+Se va a usar `aiohttp` en lugar de `requests` para acceder a las peticiones web desde `asyncio`, puesto que es capaz de gestionar peticiones asíncronas a Web. Así que habrá que instalar dicha librería desde [PyPI](https://pypi.org/project/aiohttp/) con `pip` o `pipenv`.
+
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~ Python linenumbers
+import asyncio
+import time
+
+import aiohttp
+
+async def main():
+    sites = [
+        "https://www.universidadviu.com/es/",
+        "https://www.python.org/",
+    ] * 10
+    start_time = time.time()
+    await download_all_sites(sites)
+    duration = time.time() - start_time
+    print(f"Downloaded {len(sites)} sites in {duration} seconds")
+
+async def download_site(url, session):
+    async with session.get(url) as response:
+        print(f"Read {len(await response.read())} bytes from {url}")
+
+async def download_all_sites(sites):
+    async with aiohttp.ClientSession() as session:
+        tasks = [download_site(url, session) for url in sites]
+        await asyncio.gather(*tasks, return_exceptions=True)
+
+if __name__ == "__main__":
+    asyncio.run(main())
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+[Listing [iobound_asyncio]: Descarga de webs con `asyncio`]
+
+Esta versión es relativamente similar a la versión síncrona, lo cual es otra ventaja de usar `asyncio`. Hace que sea más sencillo entender el código concurrente que la versión multihilo, pero deja de ser sencillo en cuanto se mueve a escenarios más complejos.
+
+Se importa el módulo `asyncio` de la librería standard de Python, esto es necesario para ejecutar de manera asíncrona la función `main()`. También se importa la librería de terceros `aiohttp` que reemplaza la librería `requests` de los ejemplos anteriores.
+
+Las tres funciones regulares se han redefinido calificando sus firmas con la palabra reservada `async`. En la función principal `main` la llamada a `download_all_sites` se prefija con la palabra reservada `await` para que se pueda esperar al objeto corutina devuelto. Esto de manera efectiva suspende la función principal `main()` hasta que todos los sitios se han descargado.
+
+Tanto en la función `download_site` como en `download_all_sites` se crean gestores de contexto asíncronos *context managers* con `async with` para la respuesta y el objeto sesión respectivamente.
+
+En `download_all_sites` se crea una lista de tareas usando una *comprehension list*, donde cada tarea es un objeto corutina devuelto por `download_site()`. No se espera explícitamente a los objetos corutina individualmente, puesto que hacerlo haría que se ejecutaran de manera secuencial. Luego se usa la función `asyncio.gather()` para ejecutar todas las tareas de manera concurrente, permitiendo la descarga eficiente de varios sitios web a la vez.
+
+Por último, el `print` dentro de `download_site()` espera a que la petición *HTTP GET* se complete antes de imprimir el número de bits leídos con `await`.
+
+Se puede compartir la sesión en todas las tareas, así que se ha creado dentro de un gestor de contexto. Las tareas pueden compartir esta sesión porque están ejecutándose en el mismo hilo. No hay ninguna manera en la cual una tarea pueda interrumpir a otra mientras la sesión pueda estar en un estado incompleto.
+
+Hay un pequeño pero importante detalle, en cuanto al número de hilos a usar. Una de las ventajas de `asyncio` sobre `threading` o `concurrent.futures` es que escala mejor, cada tarea usa menos recursos y menos tiempo para ser creada que un hilo, así que, crear y ejecutar más tareas funciona bien. En este ejemplo se crea una tarea por separado para cada sitio que haya que descargar.
+
+Finalmente, la naturaleza de `asyncio` significa que hay que arrancar el bucle de eventos y decirle que tareas ejecutar. En la sección `main` está la llamada al método `asyncio.run()` para decirle eso.
+
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~ Bash
+>> python io_asyncio.py
+Downloaded 20 sites in 0.38981032371520996 seconds
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+[Listing [io_asyncio_result]: Ejecución de la versión con `asyncio`]
+
+Es la versión más rápida, y el diagrama de ejecución es similar al ejemplo de `threading`, simplemente las peticiones de *I/O* se hacen todas desde el mismo hilo.
+
+![Figure [res/007_004]: Diagrama de ejecución de la versión `asyncio`](res/007_004.png)
+
+La falta de una función del tipo `ThreadPoolExecutor` hace que este código sea un poco más complejo que los otros, este es uno de esos casos en los que hay que hacer un poco de trabajo extra para conseguir una mejora en el rendimiento. También se suele pensar que tener que pensar en donde poner `async` y `await` es una complicación extra, pero el pensar el punto exacto donde una tarea puede ser intercambiada puede ayudar a crear un diseño mejor y más rápido.
+
+Otro punto a favor, es el de la escalabilidad. El programa con `threading` con un hilo para cada descarga es mucho más lento que ejecutarlo con varios hilos, pero lanzar el de `asyncio` con varios centenares de tareas no lo ralentiza en absoluto
+
+El problema principal de este método es que se necesitan versiones especiales de las librerías para obtener todas las ventajas de `asyncio`. Si se hubiera usado `requests` para descargarse las webs hubiera sido mucho más lento, puesto que esta librería no está diseñada para notificar al bucle de eventos que está siendo bloqueada. Pero cada vez más y más librerías soportan `asyncio`.
+
+Otra desventaja más sutil, es que todas las ventajas de la multitarea cooperativa se van por la ventana si una tarea no coopera. Un pequeño error en el código puede hacer que una tarea se quede con el procesador y la ejecución durante mucho tiempo, dejando a otras tares sin tiempo de proceso que puedan necesitar. Y no hay manera de que el bucle de eventos pueda irrumpir en una tarea si esta no devuelve el control.
+
+## Versión multiproceso
+
+Hasta ahora todas las versiones anteriores se ejecutaban en un solo núcleo, las razones para esto tienen que ver con lo visto anteriormente referentes al diseño del interprete *CPython* y el uso de *GIL*. Al contrario que las aproximaciones anteriores, la versión `multiprocessing` aprovecha toda la potencia de todos los núcleos del procesador.
+
+El módulo `multiprocessing`, junto con sus wrappers correspondientes en `concurrent.futures`, ha sido diseñado para romper esta barrera y ejecutar el código a través de varios núcleos de procesamiento. A este alto nivel, lo hace creando una nueva instancia del intérprete de Python para ejecutarlo en un nuevo núcleo y luego asignando parte del programa para ejecutar en ese núcleo.
+
+Es obvio que lanzar un intérprete separado de Python no es tan rápido como crear un nuevo hilo, es una operación pesada y viene con algunas restricciones y dificultades, pero para el problema correcto, puede tener una diferencia abismal.
+
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~ Python linenumbers
+import atexit
+import multiprocessing
+import time
+from concurrent.futures import ProcessPoolExecutor
+
+import requests
+
+session: requests.Session
+
+def main():
+    sites = [
+        "https://www.universidadviu.com/es/",
+        "https://www.python.org/",
+    ] * 10
+    start_time = time.time()
+    download_all_sites(sites)
+    duration = time.time() - start_time
+    print(f"Downloaded {len(sites)} sites in {duration} seconds")
+
+def download_all_sites(sites):
+    with ProcessPoolExecutor(initializer=init_process) as executor:
+        executor.map(download_site, sites)
+
+def download_site(url):
+    with session.get(url) as response:
+        name = multiprocessing.current_process().name
+        print(f"{name}:Read {len(response.content)} bytes from {url}")
+
+def init_process():
+    global session
+    session = requests.Session()
+    atexit.register(session.close)
+
+if __name__ == "__main__":
+    main()
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+[Listing [iobound_multiprocessing]: Descarga de webs con `multiprocessing`]
+
+Esta versión se parece bastante a la versión multihilo, se usa la abstracción `concurrent.futures` en lugar de delegar en `multiprocessing` directamente.
+
+Al inicio del código se usa un hint de tipo para declarar una variable global que alojará el objeto sesión en `session: requests.Session`. Esto no define aún el valor de la variable.
+
+Se reemplaza el uso de un `ThreadPoolExecutor` con un `ProcessPoolExecutor` de `concurrent.futures` y se le pasa la función `init_process` que se define más abajo. Esta función `init_process` define un inicializador a medida que cada proceso llamará nada más empezar su ejecución. Esto asegura que cada proceso inicialice su propia sesión. La última linea de esta función `atexit.register(session.close)` asegura que la sesión se cierre correctamente cuando el proceso acaba. Esto previene de potenciales fugas de memoria.
+
+En la función `download_all_sites`, en lugar de llamar de manera repetida a la función `download_site`, el objeto `ProcessPoolExecutor` se lanza con `map` sobre la función `download_site` con la lista de sitios a descargar.
+
+Lo que sucede aquí es que este `Pool` crea varios procesos de intérpretes de Python separados y hace que cada uno ejecute la función especificada sobre algunos de los elementos de la lista de sitios. La comunicación entre el proceso principal y los otros procesos la maneja el módulo `multiprocessing` internamente.
+
+El `ProcessPoolExecutor` no determina cuantos procesos se van a crear en el grupo de procesos, a pesar que es un parámetro opcional, por defecto, este objeto buscará el número de núcleos que el procesador tiene en la máquina y usará ese número, lo cual, casi siempre es la mejor manera. Para este problema, crear más procesos no lo hace más rápido, de hecho, lo hace más lento, puesto que el coste de arrancar y parar todos los procesos es mayor que el beneficio de hacer las peticiones de *I/O* en paralelo.
+
+Si se necesita intercambiar datos entre los procesos, entonces se necesitará usar *IPC* (*Inter Process Communication*) y serialización de datos, lo cual es caro e incrementa los costes aún más. Además, la serialización no siempre es posible, puesto que Python usa el módulo `pickle` por debajo para ello, el cual soporta solo unos pocos tipos de datos.
+
+Cada proceso en el `Pool` tiene su propio espacio de memoria, eso quiere decir que no pueden compartir fácilmente cosas como el objeto `Session`. Y no se quiere crear una nueva `Session` cada vez que se llame a la función, se quiere crear una por cada proceso. Esta función `initializer` se usa justo para eso, no hay ninguna manera de devolver un valor desde la función `initializer` a la función llamada por el proceso `download_site`, pero se puede inicializar una variable global `session` que guarde la sesión única para cada proceso. Puesto que cada proceso tiene su propio espacio de memoria, la instancia global de cada una será diferente.
+
+Esta versión es relativamente sencilla de poner en marcha, y requiere muy poco código extra y además aprovecha todo el potencial de procesamiento de la máquina. Solo hay que invertir más tiempo en pensar qué variables serán accesibles por cada proceso.
+
+![Figure [res/007_005]: Diagrama de ejecución de la versión `multiprocessing`](res/007_005.png)
+
+Hay varios procesos ejecutándose en paralelo. Los diagramas de cada proceso se parecen a la primera versión síncrona.
+
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~ Bash
+>> python io_multiprocessing.py
+Downloaded 20 sites in 2.0827789306640625 seconds
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+[Listing [io_multiprocessing_result]: Ejecución de la versión con `multiprocessing`]
+
+Es más rápida que la versión síncrona, similar a la versión multihilo, pero mucho más lenta que la versión asíncrona. Parece obvio que los programas que vienen limitados por *I/O* no son la razón de la existencia de `multiprocessing`.
+
+# Programas limitados por CPU
+
+Un programa limitado por *I/O* se pasa la mayor parte de su tiempo esperando operaciones externas, como llamadas a red, que se completen. Por otro lado, un programa limitado por CPU hace pocas operaciones *I/O*, y su tiempo de ejecución es un factor directo de como de rápido puede procesar los datos requeridos.
+
+Para este ejemplo se va a usar un simple función para crear algo que le cueste mucho tiempo a la CPU ejecutar. Una función que calcule el número n de una sucesión de *Fibonacci* usando la aproximación recursiva.
+
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~ Python linenumbers
+def fib(n):
+    return n if n < 2 else fib(n - 2) + fib(n - 1)
+
+for n in range(1, 11):
+    print(f"fib({n:>2}) = {fib(n):,}")
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+[Listing [fibonacci]: Cálculo de la sucesión de Fibonacci]
+
+Los valores que devuelve crecen muy rápidamente mientras la función calcula números de Fibonacci cada vez mayores. La naturales recursiva de esta implementación hace que se realicen muchos cálculos repetidos de los mismos números, lo que requiere bastante tiempo de procesamiento. Esto sería un placeholder para el código real que haga algo útil y requiera un tiempo significativo de procesamiento.
+
+## Versión síncrona
+
+Antes de nada, la versión no concurrente.
+
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~ Python linenumbers
+import time
+
+def main():
+    start_time = time.time()
+    for _ in range(20):
+        fib(35)
+    duration = time.time() - start_time
+    print(f"Computed in {duration} seconds")
+
+def fib(n):
+    return n if n < 2 else fib(n - 2) + fib(n - 1)
+
+if __name__ == "__main__":
+    main()
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+[Listing [cpu_sync]: Versión síncrona]
+
+Este código llama a la función `fib(35)` 20 veces en un bucle, dado que es recursiva, la función se llama a sí misma cientos de millones de veces. Todo esto en un solo hilo en un solo proceso en una sola CPU.
+
+![Figure [res/007_006]: Diagrama de ejecución de la versión síncrona](res/007_006.png)
+
+Al contrario que los ejemplos limitados por *I/O*, los limitados por *CPU* son bastante consistentes en sus tiempos de ejecución.
+
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~ Bash
+>> python cpu_sync.py
+Computed in 27.818753719329834 seconds
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+[Listing [cpu_sync_result]: Ejecución de la versión síncrona]
+
+## Versión multihilo
+
+En esta problema en concreto, la versión multihilo ya se puede avanzar que no solo no será más rápida que la versión síncrona, si no que posiblemente sea más lenta. En los ejemplos anteriores de *I/O*, la mayor parte del tiempo se gastaba en esperar a que acabarán operaciones lentas de *I/O*. los hilos y tareas asíncronas aceleran este problema permitiendo solapar los tiempos que se está en espera en lugar de hacerlo de manera secuencial.
+
+En un programa limitado por CPU, sin embargo, no hay espera. La CPU está funcionando tan rápido como puede para finalizar el problema. En Python, tanto los hilos como las tareas asíncronas se ejecutan en el mismo núcleo en el mismo proceso. Esto significa que un núcleo está haciendo todo el trabajo del código no concurrente, además del código extra de preparar y arrancar los hilos y las tareas.
+
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~ Python linenumbers
+import time
+from concurrent.futures import ThreadPoolExecutor
+
+def main():
+    start_time = time.time()
+    with ThreadPoolExecutor(max_workers=5) as executor:
+        executor.map(fib, [35] * 20)
+    duration = time.time() - start_time
+    print(f"Computed in {duration} seconds")
+
+def fib(n):
+    return n if n < 2 else fib(n - 2) + fib(n - 1)
+
+if __name__ == "__main__":
+    main()
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+[Listing [cpu_threading]: Versión usando `threading`]
+
+Hay pocos cambios de la versión síncrona, tras importar el módulo `concurrent.futures`, se cambia de iterar en un bucle sobre los números a crear un `ThreadPoolExecutor` y usando su método `map()` se envían números individuales a hilos *worker* tal como se quedan libres. Es lo mismo que se hacia en la versión limitada por *I/O*, pero sin preocuparse por el objeto sesión.
+
+Y como era de esperar esta versión es más lenta que la versión síncrona.
+
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~ Bash
+E:\Dev\VIU\EPPY> python cpu_threading.py
+Computed in 28.560974836349487 seconds
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+[Listing [cpu_threading_result]: Ejecución de la versión `threading`]
+
+## Versión asíncrona
+
+Implementar la versión asíncrona para este problema implica reescribir las funciones como corutinas con `async def` y esperar a los valores de retorno.
+
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~ Python linenumbers
+import asyncio
+import time
+
+async def main():
+    start_time = time.time()
+    tasks = [fib(35) for _ in range(20)]
+    await asyncio.gather(*tasks, return_exceptions=True)
+    duration = time.time() - start_time
+    print(f"Computed in {duration} seconds")
+
+async def fib(n):
+    return n if n < 2 else await fib(n - 2) + await fib(n - 1)
+
+if __name__ == "__main__":
+    asyncio.run(main())
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+[Listing [cpu_asyncio]: Versión usando `asyncio`]
+
+Se crean 20 tareas y se pasan a `asyncio.gather()` para dejar que las correspondientes corutinas se ejecuten de manera concurrente. Sin embargo, realmente se ejecutan en secuencia, puesto que cada una tiene la ejecución bloqueada hasta que la anterior se acaba.
+
+La ejecución de esta versión le lleva aproximadamente el doble que la versión original síncrona.
+
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~ Bash
+>> python cpu_asyncio.py
+Computed in 65.93036794662476 seconds
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+[Listing [cpu_asyncio_result]: Ejecución de la versión `asyncio`]
+
+Ironicamente, la versión asíncrona es la más lenta para un problema limitado por CPU, pese a ser la más rápida para un problema limitado por *I/O*. Puesto que aquí no hay operaciones de entrada salida, no hay nada por lo que esperar. La sobrecarga del loop de eventos y el cambio de contexto en cada sentencia `await` ralentiza la ejecución global de manera sustancial.
+
+## Versión multiproceso
+
+Es en este tipo de problemas donde la librería `multiprocessing` muestra su potencial. Al contrario de las otras librerías de concurrencia, esta está diseñada explícitamente para compartir cargas de trabajo pesadas entre varios núcleos.
+
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~ Python linenumbers
+import time
+from concurrent.futures import ProcessPoolExecutor
+
+def main():
+    start_time = time.time()
+    with ProcessPoolExecutor() as executor:
+        executor.map(fib, [35] * 20)
+    duration = time.time() - start_time
+    print(f"Computed in {duration} seconds")
+
+def fib(n):
+    return n if n < 2 else fib(n - 2) + fib(n - 1)
+
+if __name__ == "__main__":
+    main()
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+[Listing [cpu_multiprocessing]: Versión usando `multiprocessing`]
+
+Pocas cosas hay que cambiar de la versión multihilo, en lugar de usar un `ThreadPoolExecutor`, se usa un `ProcessPoolExecutor`.
+
+Como se ha mencionado anteriormente, el parametro opcional `max_workers` en el constructor de `ProcessPoolExecutor` merece un poco de atención. Se puede usar para especificar cuantos procesos se quieren crear y ser gestionados por el pool. Por defecto, la propia librería determinará cuantos núcleos existen en la máquina física y crea un proceso para cada uno de ellos. Esto puede funcionar bien para un ejemplo simple, pero en un contexto más complejo es deseable tener un poco más de control.
+
+El tiempo de ejecución se ha reducido significativamente respecto de las anteriores versiones, mostrándose como la mejor opción para problemas limitados por *CPU*.
+
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~ Bash
+>> python cpu_multiprocessing.py
+Computed in 5.128589630126953 seconds
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+[Listing [cpu_multiprocessing_result]: Ejecución de la versión `multiprocessing`]
+
+Esta versión es interesante por su simplicidad a la hora de ponerla en marcha y programarla, requiere muy poco código extra, y aprovecha al máximo todos los núcleos del procesador. Para este tipo de problemas es claramente la opción más rápida.
+
+![Figure [res/007_007]: Diagrama de ejecución de la versión ´multiprocessing´](res/007_007.png)
+
+Cada tarea individual se ejecuta cada una en un núcleo separado del CPU, haciendo la ejecución paralela posible en Python.
+
+El problema de usar esta aproximación es que a menudo no es sencillo dividir el problema de manera que cada núcleo pueda trabajar de manera independiente. Y además, muchas soluciones necesitarán de más comunicación entre procesos, y esto puede añadir una capa de complejidad a la solución que un programa no concurrente no necesita.
+
+# Cuando usar concurrencia en Python
+
+Pese a que los ejemplos mostrados aquí son bastante simples, la concurrencia viene con un añadido extra de complejidad y a menudo conlleva bugs que son complicados de encontrar.
+
+No se debe saltar a la concurrencia hasta que se sepa a ciencia cierta que hay un problema de rendimiento y entonces, determinar que tipo de concurrencia se necesita. "La optimización prematura es la raiz de todos los males en programación" decía *Donald Knuth*.
+
+Una vez se decide que hay que optimizar un programa, el siguiente paso debería ser identificar si el problema está limitado por *CPU* o por *I/O*. Hay que recordar que los problemas limitados por *I/O* son aquellos que pasan la mayor parte de su tiempo esperando a que algo suceda, mientras que los limitados por *CPU* invierten la mayor parte de su tiempo trabajando con números tan rápido como pueden.
+
+Los problemas limitados por *CPU* en Python solo se benfician de aproximaciones usando concurrencia basada en procesos, ni el multi hilo ni la programación asíncrona no ayudan en este aspecto.
+
+Para problemas limitados por *I/O* hay una regla general, usar `asyncio` cuando se pueda, y usar `threading` o `concurrent.futures` solo cuando sea obligatorio. La librería `asyncio` ofrece la mejor velocidad para este tipo de programas, pero a veces se necesitan librerías críticas que quizás no se hayan portado para poder usar `asyncio`. Cualquier tarea que no cede el control al loop de eventos bloqueará al resto de tareas.
+
+<link rel="stylesheet" href="res/md/viu.css">
+<style class="fallback">body{visibility:hidden}</style><script>markdeepOptions={tocStyle:'long'};</script>
+<!-- Markdeep: --><script src="res/md/markdeep.min.js?" charset="utf-8"></script>
