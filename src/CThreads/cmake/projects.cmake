@@ -13,4 +13,10 @@ set(PROJECT_LIST
     12_ThreadID
     13_RaceCondition
     14_Mutex
-    15_LockGuard)
+    15_LockGuard
+    16_RaceCondList
+    17_RefLeak
+    18_MonoStack
+    19_ThreadSafeStack
+    20_Deadlock
+    21_Deadlock_LockGuard)
